@@ -21,7 +21,7 @@ toggle.addEventListener("change", () => chrome.storage.local.set({ enabled: togg
       : "La captura está desactivada en las Opciones de Velox.";
   } catch (e) {
     box.className = "status bad";
-    text.textContent = "Velox no está abierto";
-    hint.textContent = "Mientras esté cerrado, el navegador descargará normalmente. Ábrelo para capturar las descargas.";
+    text.textContent = "Velox está cerrado";
+    hint.textContent = "Se abrirá solo al hacer clic en una descarga. Si no puede abrirse, el navegador descargará normalmente.";
   }
 })();

@@ -39,7 +39,7 @@ El instalador:
 **Para instalar en varios PC sin preguntas**, en PowerShell:
 
 ```powershell
-VeloxSetup-1.1.0.exe --silent [--dir RUTA] [--no-desktop] [--no-startmenu] [--startup] [--launch]
+VeloxSetup-1.2.0.exe --silent [--dir RUTA] [--no-desktop] [--no-startmenu] [--startup] [--launch]
 ```
 
 ## Actualizaciones
@@ -93,6 +93,7 @@ carpeta `extension` de este proyecto.
 | Categorías | Videos, Música, Programas, Comprimidos, Documentos, Imágenes, Juegos y General, cada una en su subcarpeta. |
 | Archivos enormes | Reserva el espacio al instante (sirve para juegos de 50 GB o más) y comprueba que haya espacio libre. |
 | Cookies y sesión | La extensión envía las cookies del sitio, así funcionan descargas que piden iniciar sesión. |
+| Se abre solo | Si Velox está cerrado y pulsas una descarga, el navegador lo abre (con `VeloxHost.exe`, por mensajería nativa) y le pasa la descarga. |
 | Al frente | Al pulsar una descarga en el navegador, la ventana de Velox aparece delante de todo con el foco, aunque esté minimizado. |
 | Extras | Menú «Descargar con Velox» al hacer clic derecho, detección de enlaces copiados (opcional), inicio con Windows, avisos al terminar, búsqueda y ordenación. |
 

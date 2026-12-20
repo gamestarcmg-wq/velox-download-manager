@@ -8,6 +8,13 @@ import urllib.request
 from . import utils
 
 EXE_NAME = "Velox.exe"
+HOST_EXE = "VeloxHost.exe"         # lo abre el navegador para arrancar Velox si está cerrado
+HOST_NAME = "com.velox.downloadmanager"
+HOST_JSON = "velox-host.json"
+# Dónde busca cada navegador los «native messaging hosts» (por usuario, sin administrador).
+NM_KEYS = [r"Software\Google\Chrome\NativeMessagingHosts", r"Software\Chromium\NativeMessagingHosts",
+           r"Software\BraveSoftware\Brave-Browser\NativeMessagingHosts",
+           r"Software\Microsoft\Edge\NativeMessagingHosts", r"Software\Vivaldi\NativeMessagingHosts"]
 MANIFEST = "uninstall.dat"          # lista de lo que instaló el instalador (en la carpeta del programa)
 UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\VeloxDM"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
@@ -227,3 +234,74 @@ def remove_shortcuts(paths):
                 os.remove(p)
         except OSError:
             pass
+
+
+# --------------------------------------------------------------------------- extensión del navegador
+_EXT_ID = __import__("re").compile(r"^[a-p]{32}$")
+
+
+def extension_ping(path, headers):
+    """Si la petición es el aviso periódico de la extensión, devuelve (navegador, id_extensión).
+
+    Brave/Chrome no siempre envían la cabecera Origin en las peticiones de una extensión con
+    permiso sobre la dirección, así que se reconoce por sus parámetros y Sec-Fetch-Site.
+    """
+    from urllib.parse import parse_qs, urlparse
+    u = urlparse(path)
+    if u.path != "/ping":
+        return None
+    origin = headers.get("Origin") or ""
+    from_ext = origin.startswith(("chrome-extension://", "extension://"))
+    if not from_ext and (origin or headers.get("Sec-Fetch-Site") not in ("none", None)):
+        return None
+    q = parse_qs(u.query)
+    b = (q.get("b") or [""])[0][:20]
+    if not b.isalnum():
+        return None
+    ext_id = (q.get("id") or [""])[0]
+    if from_ext:
+        ext_id = origin.split("://", 1)[1].strip("/")
+    return b, (ext_id if _EXT_ID.match(ext_id or "") else None)
+
+
+def register_native_host(install_dir, ext_ids):
+    """Permite que la extensión abra Velox cuando está cerrado (mensajería nativa del navegador)."""
+    host = os.path.join(install_dir, HOST_EXE)
+    if not os.path.isfile(host) or not ext_ids:
+        return False
+    data = {"name": HOST_NAME, "description": "Abre Velox Download Manager para recibir descargas",
+            "path": host, "type": "stdio",
+            "allowed_origins": [f"chrome-extension://{i}/" for i in sorted(set(ext_ids))]}
+    jpath = os.path.join(install_dir, HOST_JSON)
+    try:
+        old = None
+        if os.path.exists(jpath):
+            with open(jpath, encoding="utf-8") as f:
+                old = json.load(f)
+        if old != data:
+            utils.write_json_atomic(jpath, data)
+        import winreg
+        for key in NM_KEYS:
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key + "\\" + HOST_NAME) as k:
+                winreg.SetValueEx(k, None, 0, winreg.REG_SZ, jpath)
+        return True
+    except OSError:
+        return False
+
+
+def unregister_native_host(install_dir=None):
+    try:
+        import winreg
+        for key in NM_KEYS:
+            try:
+                winreg.DeleteKey(winreg.HKEY_CURRENT_USER, key + "\\" + HOST_NAME)
+            except OSError:
+                pass
+    except ImportError:
+        pass
+    if install_dir:
+        for f in (HOST_JSON, HOST_JSON + ".bak", HOST_JSON + ".tmp"):
+            try:
+                os.remove(os.path.join(install_dir, f))
+            except OSError:
+                pass

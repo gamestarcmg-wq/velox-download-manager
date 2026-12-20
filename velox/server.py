@@ -3,9 +3,8 @@ import json
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
 
-from . import utils
+from . import setup_common, utils
 
 ALLOWED_ORIGINS = ("chrome-extension://", "moz-extension://", "extension://")
 MAX_BODY = 256 * 1024
@@ -27,6 +26,8 @@ class LocalServer:
         self.httpd = None
         self.last_contact = 0.0
         self.browsers = {}          # navegador -> última vez que la extensión dio señales
+        self.ext_ids = set()        # identificadores de la extensión vistos (para la mensajería nativa)
+        self.on_ext_id = None
 
     def start(self):
         server = self
@@ -74,17 +75,20 @@ class LocalServer:
                 if not self._allowed():
                     return self._send(403, {"error": "forbidden"})
                 if self.path.split("?")[0] == "/ping":
-                    if (self._origin() or "").startswith(ALLOWED_ORIGINS):
-                        server.last_contact = time.time()   # solo cuenta la extensión del navegador
-                        q = parse_qs(urlparse(self.path).query)
-                        b = (q.get("b") or ["navegador"])[0][:20]
-                        if b.isalnum():
-                            server.browsers[b] = server.last_contact
+                    hit = setup_common.extension_ping(self.path, self.headers)
+                    if hit:                                   # solo cuenta la extensión del navegador
+                        server.last_contact = time.time()
+                        server.browsers[hit[0]] = server.last_contact
+                        if hit[1] and hit[1] not in server.ext_ids:
+                            server.ext_ids.add(hit[1])
+                            if server.on_ext_id:
+                                server.on_ext_id(hit[1])
                     s = server.settings
                     return self._send(200, {
                         "app": utils.APP_SHORT, "version": utils.VERSION,
                         "enabled": s["browser_capture"], "capture_all": s["capture_all"],
                         "extensions": s.capture_extensions(), "min_size_kb": s["min_capture_kb"],
+                        "ext_version": utils.VERSION,
                     })
                 self._send(404, {"error": "not found"})
 

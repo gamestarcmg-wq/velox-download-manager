@@ -83,6 +83,12 @@ def main():
                 a("main.py"))
     app_dir = os.path.join(DIST, "Velox")
 
+    print("     Compilando VeloxHost.exe (abre Velox desde el navegador) …")
+    pyinstaller("--onefile", "--console", "--name", "VeloxHost", *excl("tkinter", "PIL", "numpy", "cryptography"),
+                "--version-file", version_file("VeloxHost", "Velox: puente con el navegador", "VeloxHost.exe"),
+                a("host_main.py"))
+    shutil.move(os.path.join(DIST, "VeloxHost.exe"), os.path.join(app_dir, "VeloxHost.exe"))
+
     print("2/3  Preparando el paquete …")
     payload = os.path.join(BUILD, "payload.zip")
     with zipfile.ZipFile(payload, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:

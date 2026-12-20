@@ -203,11 +203,25 @@ def install(install_dir, desktop=True, startmenu=True, startup=False, log=print,
     log("Registrando en Windows…")
     sc.write_uninstall_entry(install_dir, total)
     set_startup(install_dir, startup)
+    remember_extension_ids(install_dir)
     sc.notify_shell()
     progress(1.0)
     step(4)
     log("Instalación completada.")
     return exe
+
+
+def remember_extension_ids(install_dir, new_ids=()):
+    """Guarda los ids de la extensión y registra VeloxHost para que el navegador pueda abrir Velox."""
+    try:
+        from velox.config import Settings
+        st = Settings()
+        ids = {i for i in st["extension_ids"].split(",") if i} | set(new_ids)
+        if set(new_ids) - set(st["extension_ids"].split(",")):
+            st.update(extension_ids=",".join(sorted(ids)))
+        return sc.register_native_host(install_dir, ids)
+    except Exception:
+        return False
 
 
 def previous_choices(install_dir):

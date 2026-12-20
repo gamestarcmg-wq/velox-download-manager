@@ -45,6 +45,24 @@ def _dpi():
             pass
 
 
+def _setup_native_host(settings, server):
+    """Registra VeloxHost.exe para que la extensión pueda abrir Velox cuando está cerrado."""
+    from velox import setup_common as sc
+    if not getattr(sys, "frozen", False):
+        return
+    install_dir = os.path.dirname(os.path.abspath(sys.executable))
+    known = {i for i in settings["extension_ids"].split(",") if i}
+    server.ext_ids.update(known)
+    if known:
+        sc.register_native_host(install_dir, known)
+
+    def on_ext_id(ext_id):
+        ids = sorted(server.ext_ids)
+        settings.update(extension_ids=",".join(ids))
+        sc.register_native_host(install_dir, ids)
+    server.on_ext_id = on_ext_id
+
+
 def main():
     ap = argparse.ArgumentParser(prog="velox")
     ap.add_argument("url", nargs="?")
@@ -102,6 +120,7 @@ def main():
             app.incoming.put({"_quit": True})
 
     server = LocalServer(settings, on_add, on_show, on_quit=on_quit)
+    _setup_native_host(settings, server)
     server_ok = server.start()
 
     root = tk.Tk()

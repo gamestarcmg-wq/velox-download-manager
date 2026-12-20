@@ -78,6 +78,7 @@ class ExtensionListener:
 
     def __init__(self):
         self.seen = {}
+        self.ids = set()
         self.httpd = None
 
     def start(self):
@@ -94,10 +95,11 @@ class ExtensionListener:
                     self.send_response(404)
                     self.end_headers()
                     return
-                if origin.startswith(("chrome-extension://", "extension://")):
-                    b = (parse_qs(urlparse(self.path).query).get("b") or ["chrome"])[0][:20]
-                    if b.isalnum():
-                        me.seen[b] = time.time()
+                hit = sc.extension_ping(self.path, self.headers)
+                if hit:
+                    me.seen[hit[0]] = time.time()
+                    if hit[1]:
+                        me.ids.add(hit[1])
                 body = json.dumps({"app": utils.APP_SHORT, "version": utils.VERSION, "enabled": False,
                                    "capture_all": False, "extensions": [], "min_size_kb": 0,
                                    "installer": True}).encode()
@@ -214,6 +216,7 @@ class Wizard:
             return
         if self.page == 3:
             self.listener.stop()
+            core.remember_extension_ids(os.path.dirname(self.exe), self.listener.ids)
         if self.page == 4:
             self.finish()
             return
@@ -576,6 +579,8 @@ class Wizard:
 
     def finish(self):
         self.listener.stop()
+        if self.exe:
+            core.remember_extension_ids(os.path.dirname(self.exe), self.listener.ids)
         if self.v_launch.get() and self.exe:
             try:
                 core.launch(os.path.dirname(self.exe))

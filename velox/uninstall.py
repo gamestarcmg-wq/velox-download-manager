@@ -75,6 +75,7 @@ def uninstall(install_dir, manifest, remove_data, log=lambda m: None):
     sc.remove_run_entry(install_dir)
     sc.remove_shortcuts(manifest.get("shortcuts"))
     sc.remove_uninstall_entry()
+    sc.unregister_native_host(install_dir)
     sc.notify_shell()
     if remove_data:
         log("Borrando ajustes y lista de descargas…")

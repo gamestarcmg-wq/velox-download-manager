@@ -31,6 +31,7 @@ DEFAULTS = {
     "check_updates": True,          # buscar versiones nuevas en GitHub
     "last_update_check": 0.0,
     "skipped_version": "",
+    "extension_ids": "",            # ids de la extensión en los navegadores (separados por comas)
 }
 
 
