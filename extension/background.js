@@ -1,0 +1,191 @@
+// Velox Download Manager — captura las descargas del navegador y las envía al programa.
+// Si el programa no está abierto, el navegador descarga normalmente (nunca se pierde una descarga).
+
+const APP_URL = "http://127.0.0.1:47320";
+
+async function isEnabled() {
+  const { enabled } = await chrome.storage.local.get({ enabled: true });
+  return enabled;
+}
+
+// Qué navegador es (para que Velox muestre dónde está conectada la extensión).
+function browserId() {
+  if (navigator.brave) return "brave";
+  const brands = ((navigator.userAgentData && navigator.userAgentData.brands) || []).map((b) => b.brand);
+  if (brands.some((b) => /Edge/i.test(b))) return "edge";
+  if (brands.some((b) => /Opera/i.test(b)) || / OPR\//.test(navigator.userAgent)) return "opera";
+  if (brands.some((b) => /Vivaldi/i.test(b))) return "vivaldi";
+  if (/ Edg\//.test(navigator.userAgent)) return "edge";
+  return "chrome";
+}
+
+async function pingApp() {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 1500);
+  try {
+    const q = "?b=" + browserId() + "&v=" + encodeURIComponent(chrome.runtime.getManifest().version);
+    const r = await fetch(APP_URL + "/ping" + q, { signal: ctrl.signal, cache: "no-store" });
+    if (!r.ok) return null;
+    const j = await r.json();
+    return j && j.app === "VeloxDM" ? j : null;
+  } catch (e) {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function sendToApp(payload) {
+  try {
+    const r = await fetch(APP_URL + "/add", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    return r.ok;
+  } catch (e) {
+    return false;
+  }
+}
+
+async function cookieHeader(url) {
+  try {
+    const list = await chrome.cookies.getAll({ url });
+    return list.map((c) => `${c.name}=${c.value}`).join("; ");
+  } catch (e) {
+    return "";
+  }
+}
+
+function extOf(name) {
+  const base = (name || "").split(/[\\/]/).pop().split("?")[0];
+  const i = base.lastIndexOf(".");
+  return i > 0 ? base.slice(i + 1).toLowerCase() : "";
+}
+
+function nameFromUrl(url) {
+  try {
+    const p = new URL(url).pathname;
+    return decodeURIComponent(p.split("/").pop() || "");
+  } catch (e) {
+    return "";
+  }
+}
+
+function shouldCapture(cfg, url, filename, size) {
+  if (!cfg.enabled) return false;
+  if (cfg.min_size_kb && size > 0 && size < cfg.min_size_kb * 1024) return false;
+  if (cfg.capture_all) return true;
+  const ext = extOf(filename) || extOf(nameFromUrl(url));
+  return !!ext && (cfg.extensions || []).includes(ext);
+}
+
+function notify(title, message) {
+  try {
+    chrome.notifications.create({
+      type: "basic",
+      iconUrl: "icons/icon128.png",
+      title,
+      message,
+      priority: 0,
+    });
+  } catch (e) {}
+}
+
+async function capture(item) {
+  if (!(await isEnabled())) return;
+  if (item.byExtensionId && item.byExtensionId === chrome.runtime.id) return; // reenviadas por nosotros
+  if (item.state && item.state !== "in_progress") return;
+  const url = item.finalUrl || item.url;
+  if (!/^https?:\/\//i.test(url)) return; // blob:, data:, file: los maneja el navegador
+
+  const cfg = await pingApp();
+  if (!cfg) return; // programa cerrado: dejar que el navegador descargue
+  const filename = item.filename ? item.filename.split(/[\\/]/).pop() : "";
+  const size = item.totalBytes > 0 ? item.totalBytes : item.fileSize || 0;
+  if (!shouldCapture(cfg, url, filename, size)) return;
+
+  try {
+    await chrome.downloads.cancel(item.id);
+  } catch (e) {}
+  // Si el archivo ya terminó (muy pequeño), no lo dupliquemos.
+  try {
+    const [after] = await chrome.downloads.search({ id: item.id });
+    if (after && after.state === "complete") return;
+    await chrome.downloads.erase({ id: item.id });
+  } catch (e) {}
+
+  const payload = {
+    url,
+    filename,
+    referrer: item.referrer || "",
+    mime: item.mime || "",
+    size,
+    cookies: await cookieHeader(url),
+    user_agent: navigator.userAgent,
+    source: "browser",
+  };
+  const ok = await sendToApp(payload);
+  if (!ok) {
+    notify("Velox no respondió", "La descarga continúa en el navegador.");
+    chrome.downloads.download({ url });
+  }
+}
+
+chrome.downloads.onCreated.addListener((item) => {
+  capture(item);
+});
+
+// ---- Menú contextual: "Descargar con Velox"
+function createMenus() {
+  chrome.contextMenus.removeAll(() => {
+    chrome.contextMenus.create({
+      id: "velox-link",
+      title: "Descargar enlace con Velox",
+      contexts: ["link"],
+    });
+    chrome.contextMenus.create({
+      id: "velox-media",
+      title: "Descargar con Velox",
+      contexts: ["image", "video", "audio"],
+    });
+  });
+}
+chrome.runtime.onInstalled.addListener(createMenus);
+chrome.runtime.onStartup.addListener(createMenus);
+
+// ---- Aviso periódico a Velox: así el programa sabe que la extensión está instalada y activa.
+function setupHeartbeat() {
+  chrome.alarms.create("velox-ping", { periodInMinutes: 1 });
+  heartbeat();
+}
+async function heartbeat() {
+  if (await isEnabled()) pingApp();
+}
+chrome.runtime.onInstalled.addListener(setupHeartbeat);
+chrome.runtime.onStartup.addListener(setupHeartbeat);
+chrome.alarms.onAlarm.addListener((a) => {
+  if (a.name === "velox-ping") heartbeat();
+});
+
+chrome.contextMenus.onClicked.addListener(async (info, tab) => {
+  const url = info.menuItemId === "velox-link" ? info.linkUrl : info.srcUrl;
+  if (!url || !/^https?:\/\//i.test(url)) {
+    notify("Velox", "Este enlace no se puede descargar con Velox.");
+    return;
+  }
+  const cfg = await pingApp();
+  if (!cfg) {
+    notify("Velox no está abierto", "Abre Velox Download Manager y vuelve a intentarlo.");
+    return;
+  }
+  const ok = await sendToApp({
+    url,
+    filename: "",
+    referrer: info.pageUrl || (tab && tab.url) || "",
+    cookies: await cookieHeader(url),
+    user_agent: navigator.userAgent,
+    source: "menu",
+  });
+  if (!ok) notify("Velox", "No se pudo enviar la descarga.");
+});

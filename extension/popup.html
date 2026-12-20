@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; width: 300px; font: 13px "Segoe UI", system-ui, sans-serif; background: #15171c; color: #e8eaf0; }
+  header { display: flex; align-items: center; gap: 10px; padding: 14px 16px; background: #1c1f26; border-bottom: 1px solid #2c313c; }
+  header img { width: 26px; height: 26px; }
+  header b { font-size: 15px; font-weight: 600; }
+  main { padding: 14px 16px 16px; }
+  .status { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 8px; background: #1c1f26; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: #5d6474; flex: none; }
+  .ok .dot { background: #2fbf71; }
+  .bad .dot { background: #f05a5a; }
+  .hint { color: #8a93a5; font-size: 12px; margin-top: 8px; line-height: 1.45; }
+  label.row { display: flex; justify-content: space-between; align-items: center; margin-top: 14px; cursor: pointer; }
+  .switch { position: relative; width: 38px; height: 22px; flex: none; }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .slider { position: absolute; inset: 0; background: #2c313c; border-radius: 22px; transition: background .15s; }
+  .slider::before { content: ""; position: absolute; width: 16px; height: 16px; left: 3px; top: 3px; background: #fff; border-radius: 50%; transition: transform .15s; }
+  input:checked + .slider { background: #3d8bfd; }
+  input:checked + .slider::before { transform: translateX(16px); }
+</style>
+</head>
+<body>
+<header><img src="icons/icon48.png" alt=""><b>Velox Download Manager</b></header>
+<main>
+  <div id="status" class="status"><span class="dot"></span><span id="statusText">Comprobando…</span></div>
+  <div id="hint" class="hint"></div>
+  <label class="row">
+    <span>Capturar descargas automáticamente</span>
+    <span class="switch"><input type="checkbox" id="enabled"><span class="slider"></span></span>
+  </label>
+  <div class="hint">Clic derecho en cualquier enlace → «Descargar enlace con Velox».</div>
+</main>
+<script src="popup.js"></script>
+</body>
+</html>
