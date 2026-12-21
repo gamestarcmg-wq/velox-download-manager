@@ -74,8 +74,17 @@ _SSL = ssl.create_default_context()
 
 
 def open_url(url, headers, timeout):
-    opener = urllib.request.build_opener(_RedirectHandler, urllib.request.HTTPSHandler(context=_SSL))
-    return opener.open(urllib.request.Request(url, headers=headers), timeout=timeout)
+    global _SSL
+    for attempt in (0, 1):
+        opener = urllib.request.build_opener(_RedirectHandler, urllib.request.HTTPSHandler(context=_SSL))
+        try:
+            return opener.open(urllib.request.Request(url, headers=headers), timeout=timeout)
+        except urllib.error.URLError as e:
+            if attempt or not utils.is_cert_error(e):
+                raise
+            # Falta un certificado raíz en la copia local de Windows: pedírselo y recargar.
+            utils.warm_windows_certs(url)
+            _SSL = ssl.create_default_context()
 
 
 def friendly_error(e):

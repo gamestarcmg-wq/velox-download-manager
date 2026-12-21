@@ -9,7 +9,7 @@ from urllib.parse import unquote, urlparse
 
 APP_NAME = "Velox Download Manager"
 APP_SHORT = "VeloxDM"
-VERSION = "1.3.0"
+VERSION = "1.3.1"
 SERVER_PORT = int(os.environ.get("VELOX_TEST_PORT") or 47320)   # la variable solo se usa en pruebas
 PART_EXT = ".velox"
 
@@ -284,6 +284,33 @@ def set_file_size(fileobj, size):
         except Exception:
             pass
     fileobj.truncate(size)
+
+
+_warmed = set()
+
+
+def is_cert_error(e):
+    import ssl
+    r = getattr(e, "reason", e)
+    return isinstance(r, ssl.SSLCertVerificationError) or "CERTIFICATE_VERIFY_FAILED" in str(e)
+
+
+def warm_windows_certs(url):
+    """Windows descarga a demanda los certificados raíz que le faltan, pero Python solo ve los ya
+    guardados. Una conexión con el propio sistema (PowerShell) hace que Windows los descargue."""
+    from urllib.parse import urlparse
+    host = urlparse(url).hostname or ""
+    if os.name != "nt" or not host or host in _warmed:
+        return
+    _warmed.add(host)
+    try:
+        env = dict(os.environ, VELOX_WARM_URL=f"https://{host}/")
+        subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                        "try { Invoke-WebRequest -UseBasicParsing -Method Head -TimeoutSec 15 "
+                        "-Uri $env:VELOX_WARM_URL | Out-Null } catch {}"],
+                       env=env, creationflags=0x08000000, timeout=25)
+    except Exception:
+        pass
 
 
 def open_path(path):

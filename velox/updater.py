@@ -16,6 +16,7 @@ import os
 import subprocess
 import tempfile
 import time
+import urllib.error
 import urllib.request
 
 from . import utils
@@ -74,8 +75,26 @@ def verify(manifest):
         return False
 
 
+class _Opener:
+    """Como urllib, pero si falla la verificación del certificado por una raíz que Windows aún no
+    descargó, se la pide a Windows y reintenta. (Todo lo descargado se verifica además con la firma.)"""
+
+    def open(self, req, timeout=30):
+        import ssl
+        for attempt in (0, 1):
+            ctx = ssl.create_default_context()
+            try:
+                return urllib.request.build_opener(urllib.request.HTTPSHandler(context=ctx)).open(req, timeout=timeout)
+            except urllib.error.URLError as e:
+                if attempt or not utils.is_cert_error(e):
+                    raise
+                utils.warm_windows_certs(req.full_url)
+                for host in ("objects.githubusercontent.com", "release-assets.githubusercontent.com"):
+                    utils.warm_windows_certs(f"https://{host}/")
+
+
 def _opener():
-    return urllib.request.build_opener()
+    return _Opener()
 
 
 def _request(url):
