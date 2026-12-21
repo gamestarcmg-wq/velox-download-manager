@@ -9,7 +9,7 @@ from urllib.parse import unquote, urlparse
 
 APP_NAME = "Velox Download Manager"
 APP_SHORT = "VeloxDM"
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 SERVER_PORT = int(os.environ.get("VELOX_TEST_PORT") or 47320)   # la variable solo se usa en pruebas
 PART_EXT = ".velox"
 

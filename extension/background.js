@@ -135,27 +135,25 @@ function notify(title, message) {
   } catch (e) {}
 }
 
+// Decide si Velox se queda con la descarga. Devuelve true si la tomó (y la canceló en el navegador).
 async function capture(item) {
-  if (!(await isEnabled())) return;
-  if (item.byExtensionId && item.byExtensionId === chrome.runtime.id) return; // reenviadas por nosotros
-  if (item.state && item.state !== "in_progress") return;
+  if (!(await isEnabled())) return false;
+  if (item.byExtensionId && item.byExtensionId === chrome.runtime.id) return false; // reenviadas por nosotros
+  if (item.state && item.state !== "in_progress") return false;
   const url = item.finalUrl || item.url;
-  if (!/^https?:\/\//i.test(url)) return; // blob:, data:, file: los maneja el navegador
+  if (!/^https?:\/\//i.test(url)) return false; // blob:, data:, file: los maneja el navegador
 
   const cfg = await pingOrLaunch();
-  if (!cfg) return; // Velox no está y no se pudo abrir: dejar que el navegador descargue
+  if (!cfg) return false; // Velox no está y no se pudo abrir: dejar que el navegador descargue
   const filename = item.filename ? item.filename.split(/[\\/]/).pop() : "";
   const size = item.totalBytes > 0 ? item.totalBytes : item.fileSize || 0;
-  if (!shouldCapture(cfg, url, filename, size)) return;
+  if (!shouldCapture(cfg, url, filename, size)) return false;
 
   try {
     await chrome.downloads.cancel(item.id);
   } catch (e) {}
-  // Si el archivo ya terminó (muy pequeño), no lo dupliquemos.
   try {
-    const [after] = await chrome.downloads.search({ id: item.id });
-    if (after && after.state === "complete") return;
-    await chrome.downloads.erase({ id: item.id });
+    await chrome.downloads.erase({ id: item.id }); // que no quede en la lista de descargas del navegador
   } catch (e) {}
 
   const payload = {
@@ -173,10 +171,18 @@ async function capture(item) {
     notify("Velox no respondió", "La descarga continúa en el navegador.");
     chrome.downloads.download({ url });
   }
+  return true;
 }
 
-chrome.downloads.onCreated.addListener((item) => {
-  capture(item);
+// Se captura ANTES de que el navegador elija nombre y carpeta: así no llega a abrir su ventana
+// «Guardar como» (cuando está activado «Preguntar dónde guardar cada archivo») ni su barra de descargas.
+chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
+  capture(item)
+    .then((taken) => {
+      if (!taken) suggest(); // no es para Velox: el navegador sigue como siempre
+    })
+    .catch(() => suggest());
+  return true; // responderemos más tarde (suggest asíncrono)
 });
 
 // ---- Menú contextual: "Descargar con Velox"

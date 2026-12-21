@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Velox Download Manager — Integración",
   "short_name": "Velox",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Envía automáticamente las descargas del navegador a Velox Download Manager (reanudables y multi-conexión).",
   "permissions": [
     "downloads",
