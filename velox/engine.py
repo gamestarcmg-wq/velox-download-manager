@@ -448,7 +448,7 @@ class DownloadTask:
         with open(self.part_path, mode) as f:
             utils.make_sparse(f)
             if total > 0 and os.path.getsize(self.part_path) != total:
-                f.truncate(total)
+                utils.set_file_size(f, total)
 
         with self.lock:
             if not self.segments:
@@ -506,7 +506,7 @@ class DownloadTask:
             raise FatalError(f"Tamaño final incorrecto ({written} de {total} bytes)")
         if total < 0:
             with open(self.part_path, "r+b") as f:
-                f.truncate(written)
+                utils.set_file_size(f, written)
         final = self.path
         if os.path.exists(final):
             final = utils.unique_path(final, self.m.taken_paths(exclude=self))

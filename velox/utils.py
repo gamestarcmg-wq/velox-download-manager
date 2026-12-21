@@ -9,7 +9,7 @@ from urllib.parse import unquote, urlparse
 
 APP_NAME = "Velox Download Manager"
 APP_SHORT = "VeloxDM"
-VERSION = "1.2.1"
+VERSION = "1.3.0"
 SERVER_PORT = int(os.environ.get("VELOX_TEST_PORT") or 47320)   # la variable solo se usa en pruebas
 PART_EXT = ".velox"
 
@@ -260,6 +260,30 @@ def make_sparse(fileobj):
                                                None, 0, ctypes.byref(br), None)
     except Exception:
         pass
+
+
+def set_file_size(fileobj, size):
+    """Cambia el tamaño del archivo al instante.
+
+    f.truncate() en Windows (msvcrt _chsize) RELLENA CON CEROS al agrandar: con un juego de
+    10 GB eso escribe 10 GB antes de empezar. SetEndOfFile solo mueve el final (y en un archivo
+    disperso no ocupa espacio hasta que se escriben los datos).
+    """
+    fileobj.flush()
+    if os.name == "nt":
+        try:
+            import msvcrt
+            from ctypes import wintypes
+            k = ctypes.windll.kernel32
+            k.SetFilePointerEx.argtypes = [wintypes.HANDLE, ctypes.c_longlong, ctypes.c_void_p, wintypes.DWORD]
+            k.SetEndOfFile.argtypes = [wintypes.HANDLE]
+            h = wintypes.HANDLE(msvcrt.get_osfhandle(fileobj.fileno()))
+            if k.SetFilePointerEx(h, int(size), None, 0) and k.SetEndOfFile(h):
+                fileobj.seek(0)
+                return
+        except Exception:
+            pass
+    fileobj.truncate(size)
 
 
 def open_path(path):

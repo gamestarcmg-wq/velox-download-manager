@@ -17,7 +17,11 @@ from .utils import CATEGORIES, human_size, human_speed, human_time
 C = dict(bg="#15171c", panel="#1c1f26", panel2="#252933", side="#111318", fg="#e8eaf0",
          muted="#8a93a5", accent="#3d8bfd", accent2="#2c6fd8", accent_dim="#244a85",
          border="#2c313c", sel="#24467a", hover="#2a2f3a", green="#2fbf71", red="#f05a5a",
-         yellow="#f2a93b", gray="#5d6474")
+         yellow="#f2a93b", gray="#5d6474", orange="#ff9f43")
+
+# Color de cada estado (lista, barras, botones)
+STATE_COLOR = {"downloading": "#3d8bfd", "connecting": "#f2c94c", "waiting": "#f2c94c", "assembling": "#3d8bfd",
+               "paused": "#ff9f43", "queued": "#8a93a5", "completed": "#2fbf71", "error": "#f05a5a"}
 FONT = ("Segoe UI", 10)
 FONT_B = ("Segoe UI Semibold", 10)
 FONT_S = ("Segoe UI", 9)
@@ -121,7 +125,7 @@ def setup_style(root):
     st.configure("Small.Treeview", rowheight=px(24), font=FONT_S)
 
     for name, col in (("Horizontal.TProgressbar", C["accent"]), ("Green.Horizontal.TProgressbar", C["green"]),
-                      ("Red.Horizontal.TProgressbar", C["red"])):
+                      ("Red.Horizontal.TProgressbar", C["red"]), ("Orange.Horizontal.TProgressbar", C["orange"])):
         st.configure(name, troughcolor=C["panel2"], background=col, bordercolor=C["panel2"],
                      lightcolor=col, darkcolor=col, thickness=px(10))
     st.configure("TNotebook", background=C["bg"], borderwidth=0, tabmargins=(0, 0, 0, 0))
@@ -258,11 +262,14 @@ class SegmentBar(tk.Canvas):
                 x = (time.time() * 120) % (w + 80) - 80
                 self.create_rectangle(max(0, x), 0, min(w, x + 80), h, fill=C["accent"], width=0)
             return
+        col = STATE_COLOR.get(task.status, C["accent"])
+        dim = {"paused": "#7a5230", "error": "#7a3434"}.get(task.status, C["accent_dim"])
         for start, end, dl, active in task.segments_snapshot():
             x0 = start / total * w
             x1 = (start + dl) / total * w
             if x1 - x0 >= 0.5:
-                self.create_rectangle(x0, 0, x1, h, fill=C["accent"] if active else C["accent_dim"], width=0)
+                self.create_rectangle(x0, 0, x1, h, fill=col if active or task.status in ("paused", "error") else dim,
+                                      width=0)
             if active and end >= 0:
                 self.create_rectangle(x1, 0, min(w, x1 + 2), h, fill="#ffffff", width=0)
         # separadores de segmentos
@@ -270,6 +277,192 @@ class SegmentBar(tk.Canvas):
             if start > 0:
                 x = start / total * w
                 self.create_line(x, 0, x, h, fill=C["panel"])
+
+
+class RowOverlays:
+    """Dibuja sobre la lista, en cada fila visible, una barra de progreso real y el estado con su
+    color; las descargas en pausa o con error llevan un botón «Reanudar» / «Reintentar»."""
+
+    def __init__(self, app):
+        self.app = app
+        self.tree = app.tree
+        self.rows = {}       # iid -> (canvas_progreso, canvas_estado)
+        self.cache = {}
+        self.hover = None
+        for ev in ("<Configure>", "<ButtonRelease-1>", "<B1-Motion>"):
+            self.tree.bind(ev, lambda e: self.tree.after_idle(self.update), add="+")
+
+    # ---- eventos que deben llegar a la lista aunque el ratón esté sobre una barra
+    def _bind_common(self, cv, iid):
+        def select(e):
+            if not (e.state & 0x0004 or e.state & 0x0001):     # sin Ctrl/Shift: selección simple
+                self.tree.selection_set(iid)
+            else:
+                self.tree.selection_add(iid)
+            self.tree.focus(iid)
+        cv.bind("<Button-1>", select)
+        cv.bind("<Double-1>", lambda e: (self.tree.selection_set(iid), self.app._on_double()))
+        cv.bind("<Button-3>", lambda e: self._right(e, iid))
+        cv.bind("<MouseWheel>", lambda e: self.tree.yview_scroll(int(-e.delta / 120), "units"))
+
+    def _right(self, e, iid):
+        if iid not in self.tree.selection():
+            self.tree.selection_set(iid)
+        ev = type("E", (), {"x_root": e.x_root, "y_root": e.y_root,
+                            "y": e.y_root - self.tree.winfo_rooty(), "x": e.x_root - self.tree.winfo_rootx()})
+        self.app._on_right_click(ev)
+
+    def update(self):
+        tree = self.tree
+        if not tree.winfo_exists():
+            return
+        sel = set(tree.selection())
+        seen = set()
+        for iid in tree.get_children():
+            bp = tree.bbox(iid, "progress")
+            bs = tree.bbox(iid, "status")
+            t = self.app.manager.get(iid)
+            if not bp or not bs or not t:
+                continue
+            seen.add(iid)
+            if iid not in self.rows:
+                cp = tk.Canvas(tree, highlightthickness=0, bd=0, cursor="arrow")
+                cs = tk.Canvas(tree, highlightthickness=0, bd=0)
+                self._bind_common(cp, iid)
+                self._bind_common(cs, iid)
+                cs.bind("<Motion>", lambda e, i=iid: self._motion(e, i))
+                cs.bind("<Leave>", lambda e, i=iid: self._leave(i))
+                cs.bind("<Button-1>", lambda e, i=iid: self._click_status(e, i), add="+")
+                self.rows[iid] = (cp, cs)
+            cp, cs = self.rows[iid]
+            bg = C["sel"] if iid in sel else C["panel"]
+            cp.place(x=bp[0] + 1, y=bp[1] + 1, width=max(1, bp[2] - 2), height=max(1, bp[3] - 2))
+            cs.place(x=bs[0] + 1, y=bs[1] + 1, width=max(1, bs[2] - 2), height=max(1, bs[3] - 2))
+            pct = t.progress()
+            key = (t.status, None if pct is None else round(pct, 1), bg, bp[2], bp[3], bs[2], bs[3],
+                   self.hover == iid, t.error, t.last_error)
+            if self.cache.get(iid) == key:
+                continue
+            self.cache[iid] = key
+            self._draw_progress(cp, t, pct, bg, bp[2] - 2, bp[3] - 2)
+            self._draw_status(cs, t, bg, bs[2] - 2, bs[3] - 2, self.hover == iid)
+        for iid in list(self.rows):
+            if iid not in seen:
+                for c in self.rows.pop(iid):
+                    c.destroy()
+                self.cache.pop(iid, None)
+
+    # ---- dibujo
+    @staticmethod
+    def _pill(cv, x0, y0, x1, y1, fill, outline=""):
+        r = (y1 - y0) / 2
+        if x1 - x0 < 2 * r:
+            x1 = x0 + 2 * r
+        cv.create_oval(x0, y0, x0 + 2 * r, y1, fill=fill, outline=outline or fill)
+        cv.create_oval(x1 - 2 * r, y0, x1, y1, fill=fill, outline=outline or fill)
+        cv.create_rectangle(x0 + r, y0, x1 - r, y1, fill=fill, outline="")
+        if outline:
+            cv.create_line(x0 + r, y0, x1 - r, y0, fill=outline)
+            cv.create_line(x0 + r, y1, x1 - r, y1, fill=outline)
+
+    def _draw_progress(self, cv, t, pct, bg, w, h):
+        cv.configure(bg=bg)
+        cv.delete("all")
+        col = STATE_COLOR.get(t.status, C["accent"])
+        txt = "—" if pct is None else (f"{pct:.1f} %".replace(".", ",") if pct < 100 else "100 %")
+        tw = px(54)
+        bh = max(6, px(7))
+        y0 = (h - bh) // 2
+        x0, x1 = px(8), max(px(20), w - tw)
+        self._pill(cv, x0, y0, x1, y0 + bh, "#2a2f3b" if bg == C["panel"] else "#1b3660")
+        if pct:
+            fx = x0 + (x1 - x0) * min(100.0, pct) / 100
+            if fx - x0 >= 1:
+                self._pill(cv, x0, y0, max(fx, x0 + bh), y0 + bh, col)
+        elif pct is None and t.status in ACTIVE:
+            self._pill(cv, x0, y0, x0 + (x1 - x0) * 0.25, y0 + bh, col)
+        cv.create_text(w - px(6), h / 2, text=txt, anchor="e", fill=C["fg"] if t.status != "paused" else "#ffc38a",
+                       font=FONT_S)
+
+    def _status_text(self, t):
+        txt = STATUS_TEXT.get(t.status, t.status)
+        if t.status == "error" and t.error:
+            txt = t.error
+        elif t.status == "waiting" and t.last_error:
+            txt = "Reintentando…"
+        return txt
+
+    def _button(self, t):
+        if t.status == "paused":
+            return "▶  Reanudar", C["orange"]
+        if t.status == "error":
+            return "↻  Reintentar", C["red"]
+        return None
+
+    def _draw_status(self, cv, t, bg, w, h, hover):
+        cv.configure(bg=bg)
+        cv.delete("all")
+        col = STATE_COLOR.get(t.status, C["muted"])
+        r = px(4)
+        cy = h / 2
+        cv.create_oval(px(8), cy - r, px(8) + 2 * r, cy + r, fill=col, outline=col)
+        btn = self._button(t)
+        bw = px(108) if btn else 0
+        text = {"paused": "En pausa", "error": "Error"}.get(t.status) if btn else self._status_text(t)
+        text = self._fit(text, w - bw - px(36))
+        fg = {"paused": "#ffc38a", "error": "#f7a3a3", "completed": "#9fe3bf"}.get(t.status, C["fg"])
+        cv.create_text(px(8) + 2 * r + px(8), cy, text=text, anchor="w", fill=fg, font=FONT)
+        cv._btn = None
+        if btn and w > bw + px(60):
+            label, bcol = btn
+            bx1 = w - px(6)
+            bx0 = bx1 - bw
+            by0, by1 = cy - px(11), cy + px(11)
+            fill = bcol if hover else bg
+            self._pill(cv, bx0, by0, bx1, by1, fill, outline=bcol)
+            cv.create_text((bx0 + bx1) / 2, cy, text=label, fill="#ffffff" if hover else bcol,
+                           font=("Segoe UI Semibold", 9))
+            cv._btn = (bx0, by0, bx1, by1)
+
+    _font = None
+
+    def _fit(self, text, width):
+        """Recorta el texto con «…» para que quepa en una línea."""
+        from tkinter import font as tkfont
+        if RowOverlays._font is None:
+            RowOverlays._font = tkfont.Font(font=FONT)
+        f = RowOverlays._font
+        if f.measure(text) <= width:
+            return text
+        while text and f.measure(text + "…") > width:
+            text = text[:-1]
+        return text.rstrip() + "…"
+
+    # ---- botón
+    def _inside_btn(self, cv, e):
+        b = getattr(cv, "_btn", None)
+        return b and b[0] <= e.x <= b[2] and b[1] <= e.y <= b[3]
+
+    def _motion(self, e, iid):
+        cv = self.rows.get(iid, (None, None))[1]
+        on = bool(cv and self._inside_btn(cv, e))
+        cv.configure(cursor="hand2" if on else "arrow")
+        if (self.hover == iid) != on:
+            self.hover = iid if on else None
+            self.update()
+
+    def _leave(self, iid):
+        if self.hover == iid:
+            self.hover = None
+            self.update()
+
+    def _click_status(self, e, iid):
+        cv = self.rows.get(iid, (None, None))[1]
+        if cv and self._inside_btn(cv, e):
+            self.app.manager.resume(iid)
+            self.hover = None
+            self.app.refresh(force=True)
+            return "break"
 
 
 class SideItem(tk.Frame):
@@ -307,9 +500,9 @@ class SideItem(tk.Frame):
 
 # --------------------------------------------------------------------------- app
 class App:
-    COLS = (("name", "Archivo", 300, "w"), ("size", "Tamaño", 90, "e"), ("progress", "Progreso", 215, "w"),
-            ("speed", "Velocidad", 95, "e"), ("eta", "Restante", 90, "e"),
-            ("status", "Estado", 170, "w"), ("added", "Añadido", 140, "w"))
+    COLS = (("name", "Archivo", 240, "w"), ("size", "Tamaño", 85, "e"), ("progress", "Progreso", 200, "w"),
+            ("speed", "Velocidad", 90, "e"), ("eta", "Restante", 80, "e"),
+            ("status", "Estado", 230, "w"), ("added", "Añadido", 125, "w"))
 
     def __init__(self, root, settings, manager, server, server_ok, start_minimized=False):
         self.root = root
@@ -474,17 +667,24 @@ class App:
             self.tree.heading(key, text=text, anchor=anchor, command=lambda k=key: self.sort_by(k))
             self.tree.column(key, width=px(width), minwidth=px(50), anchor=anchor, stretch=(key == "name"))
         vs = ttk.Scrollbar(lf, orient="vertical", command=self.tree.yview)
-        self.tree.configure(yscrollcommand=vs.set)
+
+        def on_scroll(a, b):
+            vs.set(a, b)
+            if hasattr(self, "overlays"):
+                self.tree.after_idle(self.overlays.update)
+        self.tree.configure(yscrollcommand=on_scroll)
         vs.pack(side="right", fill="y")
         self.tree.pack(side="left", fill="both", expand=True)
-        for st, col in (("completed", C["green"]), ("error", C["red"]), ("waiting", C["yellow"]),
-                        ("paused", C["muted"]), ("queued", C["muted"])):
+        for st, col in (("completed", "#9fe3bf"), ("error", "#f7a3a3"), ("waiting", C["yellow"]),
+                        ("paused", "#ffc38a"), ("queued", C["muted"])):
             self.tree.tag_configure(st, foreground=col)
+        self.overlays = RowOverlays(self)
         self.empty_lbl = tk.Label(lf, text="No hay descargas aquí todavía.\n\nPulsa «＋ Añadir URL» o descarga algo "
                                            "desde el navegador con la extensión instalada.",
                                   bg=C["panel"], fg=C["muted"], font=FONT, justify="center")
 
-        self.tree.bind("<<TreeviewSelect>>", lambda e: self.details.show(self._first_selected()))
+        self.tree.bind("<<TreeviewSelect>>", lambda e: (self.details.show(self._first_selected()),
+                                                        self.overlays.update()))
         self.tree.bind("<Double-1>", self._on_double)
         self.tree.bind("<Return>", self._on_double)
         self.tree.bind("<Button-3>", self._on_right_click)
@@ -586,10 +786,10 @@ class App:
             status = "Reintentando: " + t.last_error
         return (t.filename,
                 human_size(t.total_size),
-                progress_text(t.progress()),
+                "",                      # barra dibujada por RowOverlays
                 human_speed(t.speed) if t.status in ACTIVE else "",
-                human_time(t.eta()),
-                status,
+                human_time(t.eta()) if t.status in ACTIVE else "",
+                "",                      # estado + botón dibujados por RowOverlays
                 time.strftime("%d/%m/%Y %H:%M", time.localtime(t.created)))
 
     def refresh(self, force=False):
@@ -620,6 +820,7 @@ class App:
             self.empty_lbl.place_forget()
         else:
             self.empty_lbl.place(relx=0.5, rely=0.42, anchor="center")
+        self.overlays.update()
 
         # contadores
         counts = {k: 0 for k in self.side_items}
@@ -1038,7 +1239,8 @@ class DetailPanel(tk.Frame):
         pct = t.progress()
         self.bar.configure(value=pct or 0,
                            style="Green.Horizontal.TProgressbar" if t.status == "completed" else
-                           ("Red.Horizontal.TProgressbar" if t.status == "error" else "Horizontal.TProgressbar"))
+                           ("Red.Horizontal.TProgressbar" if t.status == "error" else
+                            "Orange.Horizontal.TProgressbar" if t.status == "paused" else "Horizontal.TProgressbar"))
         self.seg.draw(t)
         self.vals["done"].configure(text=f"{human_size(t.downloaded())} de {human_size(t.total_size)}")
         self.vals["speed"].configure(text=human_speed(t.speed) or "—")
